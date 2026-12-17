@@ -1,7 +1,7 @@
 [project]
 name = "ng8-music-enhancer"
-version = "1.1.0"
-description = "AI-powered music composition, lyrics and prompt enhancement for ComfyUI using local Ollama models and ACE-Step 1.5."
+version = "1.2.0"
+description = "AI-powered music composition, lyrics and prompt enhancement for ACE-Step using Ollama or Open WebUI with optional skill integration."
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 dependencies = []

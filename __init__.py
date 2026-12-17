@@ -1,8 +1,9 @@
-"""NG8 Music Enhancer v1.0.7 â€” local Ollama composer for ACE-Step 1.5."""
+"""NG8 Music Enhancer v1.2.0 - Ollama composer for ACE-Step 1.5."""
 import json
+import os
 import urllib.request
 import urllib.error
-from functools import lru_cache
+from urllib.parse import urlsplit
 
 KEYS = [f"{r} {q}" for q in ("major", "minor") for r in
         "C C# Db D D# Eb E F F# Gb G G# Ab A A# Bb B".split()]
@@ -23,13 +24,179 @@ def request_json(url, payload=None, timeout=120):
     except (OSError, ValueError) as e:
         raise RuntimeError(f"NG8 Music Enhancer: Ollama request failed at {url}: {e}") from e
 
-@lru_cache(maxsize=1)
-def installed_models():
+
+MANUAL_MODEL = "(manual model name)"
+
+
+def server_url(value):
+    url = value.strip().rstrip("/")
+    parts = urlsplit(url)
+
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.query
+        or parts.fragment
+        or parts.port == 0
+        or any(c.isspace() for c in url)
+    ):
+        raise ValueError("Enter a valid HTTP or HTTPS Ollama base URL.")
+
+    return url
+
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def openwebui_request(path, body=None, timeout=10):
+    base = os.getenv("OPENWEBUI_URL", "").strip().rstrip("/")
+    key = os.getenv("OPENWEBUI_API_KEY", "").strip()
+
+    if not base.startswith("https://") or not key:
+        raise ValueError(
+            "Configure OPENWEBUI_URL and OPENWEBUI_API_KEY "
+            "in the ComfyUI launcher."
+        )
+
+    req = urllib.request.Request(
+        server_url(base) + path,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json"
+        }
+    )
+
     try:
-        models = request_json(DEFAULT_URL + "/api/tags", timeout=1.0)
-        return [m["name"] for m in models.get("models", []) if "name" in m]
-    except RuntimeError:
-        return []
+        opener = urllib.request.build_opener(NoRedirect())
+        with opener.open(req, timeout=timeout) as response:
+            return json.load(response)
+
+    except urllib.error.HTTPError as exc:
+        raise ValueError(
+            f"Open WebUI HTTP {exc.code} on {path}"
+        ) from None
+
+    except (OSError, ValueError):
+        raise ValueError(
+            "Open WebUI connection or JSON error: " + path
+        ) from None
+
+
+
+async def discover_skills(request):
+    import asyncio
+    from aiohttp import web
+
+    try:
+        result = await asyncio.to_thread(
+            openwebui_request,
+            "/api/v1/skills/"
+        )
+
+        if isinstance(result, dict):
+            result = result.get("data", result.get("items"))
+
+        if not isinstance(result, list):
+            raise ValueError("Unexpected Open WebUI skill response.")
+
+        skills = sorted({
+            item["id"]
+            for item in result
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and item["id"]
+            and item.get("is_active", True)
+        })
+
+        return web.json_response({"skills": skills})
+
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    except Exception:
+        return web.json_response(
+            {"error": "Unable to retrieve Open WebUI skills."},
+            status=502
+        )
+
+
+async def discover_models(request):
+    import asyncio
+    from aiohttp import ClientError, ClientSession, ClientTimeout, web
+
+    try:
+        data = await request.json()
+
+        if isinstance(data, dict) and data.get("provider") == "Open WebUI":
+            result = await asyncio.to_thread(
+                openwebui_request, "/api/models"
+            )
+
+            rows = result.get("data", []) if isinstance(result, dict) else []
+
+            names = sorted({
+                m["id"] for m in rows
+                if isinstance(m, dict)
+                and isinstance(m.get("id"), str)
+                and m["id"]
+            })
+
+            return web.json_response({"models": names})
+
+        if not isinstance(data, dict) or not isinstance(data.get("url"), str):
+            raise ValueError("Missing Ollama URL")
+
+        url = server_url(data["url"])
+
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+            async with session.get(
+                url + "/api/tags",
+                allow_redirects=False
+            ) as response:
+                if response.status != 200:
+                    raise ValueError("Invalid Ollama response")
+
+                body = await response.json(content_type=None)
+
+        if not isinstance(body, dict) or not isinstance(body.get("models"), list):
+            raise ValueError("Invalid model list")
+
+        names = sorted({
+            m["name"].strip()
+            for m in body["models"]
+            if isinstance(m, dict)
+            and isinstance(m.get("name"), str)
+            and m["name"].strip()
+            and m["name"].strip() != MANUAL_MODEL
+        })
+
+        return web.json_response({"models": names})
+
+    except (ClientError, asyncio.TimeoutError, ValueError, OSError):
+        return web.json_response(
+            {"error": "Unable to retrieve Ollama models. Check server URL."},
+            status=502
+        )
+
+
+try:
+    from server import PromptServer
+except ImportError:
+    PromptServer = None
+
+if getattr(PromptServer, "instance", None) is not None:
+    PromptServer.instance.routes.post("/ng8/music/models")(discover_models)
+    PromptServer.instance.routes.post("/ng8/music/skills")(discover_skills)
+
 
 def normalize(field, value):
     if field in ("tags", "lyrics"):
@@ -93,14 +260,33 @@ non-sung arrangement cues.
 Match lyric density and arrangement to the requested duration.
 Do not return markdown."""
 
+
+MINIMAL_SYSTEM = """You are an ACE-Step 1.5 music composition engine.
+Apply the supplied skill instructions and user requirements.
+
+Return only a valid JSON object matching the requested schema.
+Include only requested fields. Preserve all locked values.
+
+Use concise musical tags, actual line breaks in lyrics and square
+brackets for section labels and non-sung arrangement cues.
+
+For instrumental tracks, exclude vocals, humming and vocal samples.
+Use only bracketed arrangement cues and set language to unknown.
+
+Respect requested duration, tempo, key and time signature.
+Use the time signature numerator only.
+Never include timestamps in tags.
+Never include Markdown, explanations or commentary."""
+
+
 class NG8MusicEnhancer:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required":{
             "mode": (["Auto","Enhance","Manual","Simple"],),
             "ollama_url": ("STRING",{"default":DEFAULT_URL}),
-            "ollama_model": (["(manual model name)"] + installed_models(),),
-            "model_override": ("STRING",{"default":"gemma-heretic-vision"}),
+            "ollama_model": ([MANUAL_MODEL],),
+            "model_override": ("STRING", {"default":"", "tooltip":"Exact Ollama model name for manual selection."}),
             "think": ("BOOLEAN",{"default":False}),
             "max_tokens": ("INT",{"default":1024,"min":128,"max":16384,"step":128}),
             "num_ctx": ("INT",{"default":65536,"min":512,"max":131072,"step":1}),
@@ -125,12 +311,26 @@ class NG8MusicEnhancer:
             "temperature": ("FLOAT",{"default":0.5,"min":0.0,"max":2.0,"step":0.05}),
             "timeout_seconds": ("INT",{"default":180,"min":10,"max":900}),
             "custom_system_prompt": ("STRING",{"multiline":True,"default":""}),
+        }, "optional":{
+            "provider": (["Ollama", "Open WebUI"],),
+            "skills": ("STRING", {
+                "default":"",
+                "tooltip":"Comma-separated Open WebUI skill IDs."
+            }),
         }}
     RETURN_TYPES = ("STRING","STRING","INT","FLOAT","COMBO","COMBO","COMBO")
     RETURN_NAMES = FIELDS
     FUNCTION = "compose"
     CATEGORY = "NG8/Audio"
     DESCRIPTION = "Natural-language Simple mode and advanced Ollama music composition with native ACE-Step outputs."
+
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, ollama_model=MANUAL_MODEL):
+        # Model selections are specific to the configured Ollama server.
+        if not isinstance(ollama_model, str) or not ollama_model.strip():
+            return "Refresh models or enter a manual Ollama model name."
+        return True
 
     def compose(self, **kw):
         values = {f:normalize(f,kw[f]) for f in FIELDS}
@@ -148,14 +348,15 @@ class NG8MusicEnhancer:
             locked.add("language")
         missing = [f for f in FIELDS if f not in locked]
         if missing:
-            model = kw["ollama_model"]
-            if model == "(manual model name)":
+            model = kw["ollama_model"].strip()
+            if model == MANUAL_MODEL:
                 model = kw["model_override"].strip()
             if not model:
                 raise ValueError("Choose an Ollama model or enter its exact name.")
-            url = kw["ollama_url"].strip().rstrip("/")
-            if not url.startswith(("http://","https://")):
-                raise ValueError("Ollama URL must begin with http:// or https://")
+            use_web = kw.get("provider", "Ollama") == "Open WebUI"
+
+            if not use_web:
+                url = server_url(kw["ollama_url"])
             if simple:
                 if not kw["description"].strip():
                     raise ValueError("Simple mode requires a song description.")
@@ -189,12 +390,88 @@ class NG8MusicEnhancer:
                     "locked_fields": sorted(locked),
                     "mode": kw["mode"]
                 }
+
+            requested_skills = list(dict.fromkeys(
+                skill.strip()
+                for skill in kw.get("skills", "").split(",")
+                if skill.strip()
+            ))
+
+            use_minimal = use_web and bool(requested_skills)
+
+            active_system = MINIMAL_SYSTEM if use_minimal else SYSTEM
+
+            print(
+                "[NG8 Music Enhancer] "
+                f"Provider: {'Open WebUI' if use_web else 'Ollama'} | "
+                f"System: {'Minimal' if use_minimal else 'Full'} | "
+                f"Skills: {', '.join(requested_skills) if use_web and requested_skills else 'None'}"
+            )
+
             payload = {"model":model,"stream":False,"think":kw["think"],"format":schema_for(missing),
-                       "messages":[{"role":"system","content":SYSTEM+"\n"+kw["custom_system_prompt"]},
+                       "messages":[{"role":"system","content":active_system+"\n"+kw["custom_system_prompt"]},
                                    {"role":"user","content":json.dumps(context,ensure_ascii=False)}],
                        "keep_alive":int(kw["keep_alive"]) if kw["keep_alive"].strip().lstrip("-").isdigit() else kw["keep_alive"],
                        "options":{"temperature":kw["temperature"],"seed":kw["seed"]%2147483647,"num_predict":max(4096,kw["max_tokens"]) if simple else kw["max_tokens"],"num_ctx":kw["num_ctx"]}}
-            result = request_json(url+"/api/chat",payload,kw["timeout_seconds"])
+            if use_web:
+                schema = payload["format"]
+                schema["additionalProperties"] = False
+
+                payload["messages"][0]["content"] += (
+                    "\nReturn only JSON matching this schema: "
+                    + json.dumps(schema)
+                )
+
+                opts = payload["options"]
+
+                selected_skills = requested_skills
+
+                body = {
+                    "model": model,
+                    "messages": payload["messages"],
+                    "stream": False,
+                    "think": payload["think"],
+                    "temperature": opts["temperature"],
+                    "seed": opts["seed"],
+                    "max_tokens": opts["num_predict"],
+                    "options": opts,
+                    "skill_ids": selected_skills,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "ace_step",
+                            "schema": schema
+                        }
+                    }
+                }
+
+                reply = openwebui_request(
+                    "/api/chat/completions",
+                    body,
+                    kw["timeout_seconds"]
+                )
+
+                try:
+                    result = reply["choices"][0]
+
+                    if not result["message"]["content"]:
+                        raise ValueError(
+                            "Empty Open WebUI response. "
+                            "Check skills and token limit."
+                        )
+
+                except (KeyError, TypeError, IndexError):
+                    raise ValueError(
+                        "Unexpected Open WebUI response. "
+                        "Check model and permissions."
+                    ) from None
+
+            else:
+                result = request_json(
+                    url + "/api/chat",
+                    payload,
+                    kw["timeout_seconds"]
+                )
             try:
                 generated = json.loads(result["message"]["content"])
                 updated = {f:normalize(f,generated[f]) for f in missing}

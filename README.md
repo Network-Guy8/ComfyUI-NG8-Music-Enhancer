@@ -1,6 +1,6 @@
 # NG8 Music Enhancer for ComfyUI
 
-**Version 1.1.0**
+**Version 1.2.0**
 
 AI-powered music composition and prompt enhancement using local Ollama models with native ACE-Step 1.5 and XL workflows.
 
@@ -18,6 +18,39 @@ Created by Network-Guy8.
 - Automatic Ollama model discovery
 - Configurable local or remote Ollama server
 - No additional pip dependencies
+
+## Tested Environment
+
+Version 1.2.0 has been tested with the following configuration:
+
+| Component | Version |
+|---|---|
+| ComfyUI | v0.49.0-13-gd01a94788 |
+| ComfyUI Frontend | 1.61.21 |
+| Operating System | Windows 11 Pro |
+| Installation | Windows Portable NVIDIA |
+| Ollama | 0.40.22 |
+
+Other ComfyUI versions, frontend releases and operating systems
+may work but have not been independently tested.
+
+Back up existing workflows before upgrading.
+
+## What's New in 1.2.0
+
+- Direct Ollama and Open WebUI provider selection.
+- Dynamic local and remote model discovery.
+- Manual model name entry.
+- Model refresh controls.
+- Open WebUI skill discovery and multiple selection.
+- Automatic system prompt selection.
+- Collapsible AI Settings section.
+- Independently collapsible and resizable Prompt, Tags and Lyrics fields.
+- Workflow-specific panel layout storage.
+- Existing ACE-Step seven-output interface retained.
+
+Open WebUI is optional. Custom Open WebUI skills are user-provided
+and are not required for standalone Ollama operation.
 
 ## Installation
 
@@ -56,6 +89,55 @@ An example all-in-one music generation workflow is included:
 Import the JSON file into ComfyUI.
 
 Additional models or custom nodes may be required by the workflow.
+
+
+## Ollama Model Selection
+
+- Enter the local or remote Ollama server URL.
+- Click **Refresh models** to discover models on that server.
+- Select a model from the ollama_model dropdown.
+- Use **Enter model name** to manually specify an exact model tag.
+- Changing the server URL refreshes available models.
+- Existing workflow selections are preserved.
+- Manual model entry remains available when discovery fails.
+
+Model discovery runs through the ComfyUI backend.
+Use a trusted Ollama server accessible from the ComfyUI host.
+
+
+## Open WebUI Support
+
+Select Ollama or Open WebUI using the provider widget.
+
+### Direct Ollama
+
+Enter the Ollama server URL and refresh the available models.
+
+### Open WebUI
+
+Configure these environment variables before starting ComfyUI:
+
+- OPENWEBUI_URL ? HTTPS server base URL, without /api.
+- OPENWEBUI_API_KEY ? Personal Open WebUI API key.
+
+Existing NG8 Open WebUI launcher credentials can be reused.
+
+Select Open WebUI and click Refresh models.
+Enter optional comma-separated skill IDs in the skills widget.
+
+API keys are never stored in workflows.
+
+The Open WebUI provider uses structured JSON output for
+ACE-Step music parameters. Use a model supporting structured output.
+
+Keep context and model residency settings configured appropriately
+on the upstream server.
+
+Only use trusted workflows and users on a ComfyUI installation
+configured with a shared API credential.
+
+Existing workflows default to direct Ollama.
+All seven ACE-Step outputs remain unchanged.
 
 ## Manual Wiring
 

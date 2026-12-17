@@ -9,9 +9,11 @@ ng8 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ng8)
 
 def defaults():
-    with patch.object(ng8,"installed_models",return_value=[]):
-        inputs = ng8.NG8MusicEnhancer.INPUT_TYPES()["required"]
-    return {k: (v[1]["default"] if len(v)>1 and "default" in v[1] else v[0][0]) for k,v in inputs.items()}
+    inputs = ng8.NG8MusicEnhancer.INPUT_TYPES()["required"]
+    values = {k: (v[1]["default"] if len(v)>1 and "default" in v[1] else v[0][0]) for k,v in inputs.items()}
+
+    values["model_override"] = "test-model:latest"
+    return values
 
 class Tests(unittest.TestCase):
     def test_manual(self):
