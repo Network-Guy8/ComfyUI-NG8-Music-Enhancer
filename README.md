@@ -1,6 +1,6 @@
 # NG8 Music Enhancer for ComfyUI
 
-**Version 1.2.0**
+**Version 1.3.0**
 
 AI-powered music composition and prompt enhancement using local Ollama models with native ACE-Step 1.5 and XL workflows.
 
@@ -35,6 +35,30 @@ Other ComfyUI versions, frontend releases and operating systems
 may work but have not been independently tested.
 
 Back up existing workflows before upgrading.
+
+## What's New in 1.3.0
+
+Powered by the NG8 V6.5 conditioning engine.
+
+- Multi-stage AI composition research and planning.
+- Internal Deep and Web Deep research modes.
+- Automatic research topic selection.
+- Open WebUI research skill integration.
+- Research caching and fallback handling.
+- Structured musical arrangement planning.
+- Emotional intent and customizable mood guidance.
+- Dynamic mood controls with contextual widget visibility.
+- Structured mastering and EQ research output.
+- Improved preservation of detailed musical requirements.
+- Instrumental lyric filtering for generated, unlocked lyrics.
+- Existing seven ACE-Step outputs retained in their original order.
+- New optional eighth output: mastering_research.
+
+Web research requires a suitably configured Open WebUI server.
+External skills and knowledge bases are optional and configured separately.
+
+The mastering_research output provides structured guidance for
+downstream processing. It does not directly modify audio.
 
 ## What's New in 1.2.0
 
@@ -137,7 +161,7 @@ Only use trusted workflows and users on a ComfyUI installation
 configured with a shared API credential.
 
 Existing workflows default to direct Ollama.
-All seven ACE-Step outputs remain unchanged.
+The original seven ACE-Step outputs remain unchanged. An eighth mastering_research output is available.
 
 ## Manual Wiring
 
