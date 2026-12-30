@@ -258,6 +258,7 @@ Do not return markdown."""
 # NG8_LOGGING_V63
 # NG8_MASTERING_V64
 # NG8_MOOD_V65
+# NG8_FLASH_V66
 
 MINIMAL_SYSTEM = """Apply the supplied OpenWebUI skills.
 Return only a valid JSON object matching the requested schema.
@@ -269,6 +270,30 @@ Do not return Markdown or commentary."""
 
 RESEARCH_SKILL = "ng8-music-research"
 CONDITIONING_SKILL = "ng8-music-fast"
+FLASH_SKILL = "ng8-music-flash"
+
+
+def build_flash_plan(values):
+    lyrics = values["lyrics"].strip()
+    language = values["language"]
+
+    if not lyrics or lyrics.lower() == "[instrumental]":
+        language = "zxx"
+
+    plan = {
+        "bpm": values["bpm"],
+        "caption": values["tags"],
+        "duration": values["duration"],
+        "keyscale": values["keyscale"],
+        "language": language,
+        "timesignature": int(values["timesignature"]),
+    }
+
+    return "\n".join(
+        f"{key}: {json.dumps(value, ensure_ascii=False, allow_nan=False)}"
+        for key, value in plan.items()
+    ) + "\n"
+
 
 
 from functools import lru_cache
@@ -721,6 +746,7 @@ def _ng8_stage58(run, args, stage, data, scope=None):
 
     payload = json.dumps(data, ensure_ascii=False, sort_keys=True)
     raw = ""
+    research_fallback = None
 
     for attempt in range(2):
         try:
@@ -768,16 +794,31 @@ def _ng8_stage58(run, args, stage, data, scope=None):
                 rows.append([row[n] for n in names])
 
             if stage == "research":
-                return (
-                    out[key], rows,
-                    validate_mastering(out.get("mastering"))
-                )
+                mastering = validate_mastering(out.get("mastering"))
+
+                if mastering:
+                    if research_fallback is not None:
+                        print("[NG8 Mastering] Research recovered")
+                    return out[key], rows, mastering
+
+                if research_fallback is None:
+                    research_fallback = (out[key], rows, {})
+
+                if attempt == 0:
+                    print(
+                        "[NG8 Mastering] Invalid or missing research; "
+                        "requesting correction"
+                    )
+                    raise ValueError("Invalid mastering research")
+
+                print("[NG8 Mastering] Correction unsuccessful")
+                return research_fallback
 
             return out[key], rows
 
         except Exception as exc:
             print(
-                "[NG8 V6.5]",
+                "[NG8 V6.6]",
                 stage,
                 "attempt",
                 attempt + 1,
@@ -785,12 +826,28 @@ def _ng8_stage58(run, args, stage, data, scope=None):
             )
 
             if attempt:
+                if research_fallback is not None:
+                    print(
+                        "[NG8 Mastering] Correction failed; "
+                        "preserving original musical research"
+                    )
+                    return research_fallback
                 raise
 
-            prompt += (
-                " Correct the JSON structure of the previous response. "
-                "Preserve its musical intent."
-            )
+            if research_fallback is not None:
+                prompt += (
+                    " Correct the missing or invalid mastering object. "
+                    "Return complete, non-empty mastering research "
+                    "matching the supplied schema. Ensure frequency "
+                    "ranges are ascending, priorities are between "
+                    "zero and one, and preservation values are booleans. "
+                    "Preserve the original musical research."
+                )
+            else:
+                prompt += (
+                    " Correct the JSON structure of the previous response. "
+                    "Preserve its musical intent."
+                )
 
             payload = json.dumps({
                 "brief": data,
@@ -903,7 +960,7 @@ class NG8MusicEnhancer:
             "instrumental": ("BOOLEAN",{"default":True}),
             "tags": ("STRING",{"multiline":True,"default":""}),
             "lock_tags": ("BOOLEAN",{"default":False}),
-            "lyrics": ("STRING",{"multiline":True,"default":"[Instrumental]"}),
+            "lyrics": ("STRING",{"multiline":True,"default":"[Instrumental]","defaultInput":True}),
             "lock_lyrics": ("BOOLEAN",{"default":False}),
             "bpm": ("INT",{"default":138,"min":10,"max":300}),
             "lock_bpm": ("BOOLEAN",{"default":False}),
@@ -964,8 +1021,8 @@ class NG8MusicEnhancer:
                 "tooltip": "Emotional atmosphere when mood is Custom."
             }),
         }}
-    RETURN_TYPES = ("STRING","STRING","INT","FLOAT","COMBO","COMBO","COMBO","STRING")
-    RETURN_NAMES = FIELDS + ("mastering_research",)
+    RETURN_TYPES = ("STRING","STRING","INT","FLOAT","COMBO","COMBO","COMBO","STRING","STRING")
+    RETURN_NAMES = FIELDS + ("mastering_research", "flash_plan")
     FUNCTION = "compose"
     CATEGORY = "NG8/Audio"
     DESCRIPTION = "Natural-language Simple mode and advanced Ollama music composition with native ACE-Step outputs."
@@ -1072,7 +1129,12 @@ class NG8MusicEnhancer:
                     if x != RESEARCH_SKILL
                 ]
 
-                if CONDITIONING_SKILL not in requested_skills:
+                if FLASH_SKILL in requested_skills:
+                    requested_skills = [
+                        x for x in requested_skills
+                        if x != CONDITIONING_SKILL
+                    ]
+                elif CONDITIONING_SKILL not in requested_skills:
                     requested_skills.append(CONDITIONING_SKILL)
 
             use_minimal = use_web
@@ -1134,14 +1196,14 @@ class NG8MusicEnhancer:
                 )
 
                 print(
-                    "[NG8 V6.5] Requested",
+                    "[NG8 V6.6] Requested",
                     src, depth, "model", args[1],
                     "| Cache:",
                     "On" if kw.get("research_cache", True) else "Off"
                 )
 
                 print(
-                    "[NG8 V6.5] Research skill:",
+                    "[NG8 V6.6] Research skill:",
                     RESEARCH_SKILL if use_web else "Standalone Ollama"
                 )
 
@@ -1149,7 +1211,7 @@ class NG8MusicEnhancer:
                     if src == "Web":
                         if not use_web:
                             print(
-                                "[NG8 V6.5] Web requires Open WebUI. "
+                                "[NG8 V6.6] Web requires Open WebUI. "
                                 "Using Internal."
                             )
                         else:
@@ -1187,7 +1249,7 @@ class NG8MusicEnhancer:
                                 actual_source = "Web"
 
                                 print(
-                                    "[NG8 V6.5] Web sources",
+                                    "[NG8 V6.6] Web sources",
                                     len(links),
                                     "cached",
                                     _cached60.cache_info().hits > before
@@ -1203,7 +1265,7 @@ class NG8MusicEnhancer:
 
                             except Exception as err:
                                 print(
-                                    "[NG8 V6.5] Web unavailable, "
+                                    "[NG8 V6.6] Web unavailable, "
                                     "using Internal:",
                                     type(err).__name__
                                 )
@@ -1313,7 +1375,7 @@ class NG8MusicEnhancer:
                         )
 
                         print(
-                            "[NG8 V6.5] Planned sections:",
+                            "[NG8 V6.6] Planned sections:",
                             len(rows)
                         )
 
@@ -1437,21 +1499,10 @@ class NG8MusicEnhancer:
                 raise RuntimeError(f"NG8 Music Enhancer: invalid AI output: {e}") from e
             values.update(updated)
 
-            # Preserve instrumental arrangement cues without sung lyrics.
-            # Manual mode and locked lyrics remain untouched.
-            if not simple and kw["instrumental"] and "lyrics" in missing:
-                lines = [
-                    line.strip()
-                    for line in values["lyrics"].splitlines()
-                    if line.strip()
-                ]
-                values["lyrics"] = "\n".join(
-                    line for line in lines
-                    if line.startswith("[") and line.endswith("]")
-                ) or "[Instrumental]"
+            print("[NG8 V6.6] AI conditioning complete")
 
-            print("[NG8 V6.5] AI conditioning complete")
-
+        flash_plan = build_flash_plan(values)
+        debug_log("[NG8 Flash] YAML plan:\n" + flash_plan)
         preview = json.dumps(values,ensure_ascii=False,indent=2)
 
         if debug and generated is not None and generated != values:
@@ -1478,6 +1529,7 @@ class NG8MusicEnhancer:
                     ensure_ascii=False,
                     allow_nan=False
                 ),
+                flash_plan,
             )
         }
 
